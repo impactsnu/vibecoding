@@ -1,0 +1,62 @@
+name: Validate section 16.4 manuscript
+
+on:
+  push:
+    branches:
+      - verify/16-4-quarto-20261208
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify manuscript matches submission
+        shell: bash
+        run: |
+          manuscript_sha=$(git hash-object ko/sections/16-4-computer-use-agents.qmd)
+          test "$manuscript_sha" = "1d2f88a862592373184d3ba6c0e438c0005819aa"
+          echo "Verified manuscript blob: $manuscript_sha"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install translation build tools
+        run: npm ci --no-audit --no-fund
+      - name: Install fonts and Python dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q fonts-noto-cjk rsync
+          python3 -m pip install --quiet pyyaml
+      - uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          version: 1.8.27
+      - name: Install browser for PDF diagrams
+        run: |
+          npx --yes @puppeteer/browsers@3.2.7 install chrome-headless-shell@stable --path "$RUNNER_TEMP/quarto-browser"
+          quarto_browser=$(find "$RUNNER_TEMP/quarto-browser" -type f -name chrome-headless-shell -print -quit)
+          test -n "$quarto_browser"
+          echo "QUARTO_CHROMIUM=$quarto_browser" >> "$GITHUB_ENV"
+      - name: Build complete book
+        shell: bash
+        run: |
+          set -o pipefail
+          quarto --version
+          tools/build 2>&1 | tee quarto-validation.log
+      - name: Check saved web translations
+        run: |
+          node tools/pretranslate.mjs --allow-missing --report translation-backlog.json
+          node tools/pretranslate.mjs --check --allow-missing
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: section-16-4-build-validation
+          path: |
+            quarto-validation.log
+            translation-backlog.json
+            _site
+          retention-days: 3
+          if-no-files-found: warn
